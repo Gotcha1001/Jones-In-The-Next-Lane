@@ -21,7 +21,7 @@ import { VideoLobby } from "../VideoLobby";
 import CityMap from "./CityMap";
 import { GameCtx, type GameCtxValue } from "./GameContext";
 import { GoalsPanel } from "./GoalsPanel";
-import { PlayersStrip, StatsPanel } from "./Hud";
+import { EconomyPanel, PlayersStrip, StatsPanel } from "./Hud";
 import { LocationPanel } from "./LocationPanel";
 import PlaceModal from "./PlaceModal";
 import { SaveDialog } from "./SaveDialog";
@@ -209,6 +209,7 @@ export function GameView({ gameId, roomId, isHost }: Props) {
               : null,
           doctor: event.doctor,
           healthChange: event.healthChange,
+          news: event.news,
           title: event.title,
           description: event.description,
         });
@@ -318,6 +319,9 @@ export function GameView({ gameId, roomId, isHost }: Props) {
                   <PlayersStrip />
                   <Frame glow>
                     <StatsPanel />
+                  </Frame>
+                  <Frame glow>
+                    <EconomyPanel />
                   </Frame>
                   <Frame glow>
                     <GoalsPanel />

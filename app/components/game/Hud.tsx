@@ -1,10 +1,18 @@
 "use client";
 
 import { Briefcase, Clock, DollarSign, PiggyBank } from "lucide-react";
+import {
+  ECONOMY_PHASES,
+  formatPct,
+  pctFromNormal,
+  type PhaseTone,
+} from "@/lib/game/data/economy";
 import { energyStatus } from "@/lib/game/engine";
+import type { EconomyPoint } from "@/lib/game/validators";
 import { PlayerAvatar } from "../PlayerAvatar";
 import { useGame } from "./GameContext";
 import { Stat } from "./ui";
+import { useEconomy } from "@/hooks/useEconomy";
 
 // Inline style on purpose: html[data-glow="off"] strips any [style*="text-shadow"]
 const GLOW_TEXT = {
@@ -136,6 +144,149 @@ export function StatsPanel() {
         <Clock size={11} /> Possessions:{" "}
         {player.possessions.length ? player.possessions.join(", ") : "none yet"}
       </p>
+    </div>
+  );
+}
+
+const TONE_BADGE: Record<PhaseTone, string> = {
+  good: "border-emerald-400/50 bg-emerald-500/10 text-emerald-300",
+  bad: "border-rose-400/50 bg-rose-500/10 text-rose-300",
+  warn: "border-amber-400/50 bg-amber-500/10 text-amber-300",
+  neutral: "border-cyan-400/40 bg-cyan-500/10 text-cyan-300",
+};
+
+/** Cost of living vs. wages over the last rounds, with a dashed "normal" line. */
+function EconomySparkline({ history }: { history: readonly EconomyPoint[] }) {
+  if (history.length < 2) return null;
+  const W = 220;
+  const H = 56;
+  const PAD = 4;
+  const values = history.flatMap((h) => [h.price, h.wage]).concat([1]);
+  const lo = Math.min(...values) - 0.05;
+  const hi = Math.max(...values) + 0.05;
+  const x = (i: number): number =>
+    PAD + (i / (history.length - 1)) * (W - PAD * 2);
+  const y = (v: number): number =>
+    H - PAD - ((v - lo) / (hi - lo)) * (H - PAD * 2);
+  const line = (pick: (h: EconomyPoint) => number): string =>
+    history
+      .map(
+        (h, i) =>
+          `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(pick(h)).toFixed(1)}`,
+      )
+      .join(" ");
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="h-14 w-full"
+      role="img"
+      aria-label="Prices and wages over recent rounds"
+    >
+      <line
+        x1={PAD}
+        x2={W - PAD}
+        y1={y(1)}
+        y2={y(1)}
+        stroke="currentColor"
+        strokeOpacity={0.25}
+        strokeDasharray="3 3"
+      />
+      <path
+        d={line((h) => h.price)}
+        fill="none"
+        stroke="#fb7185"
+        strokeWidth={2}
+        strokeLinejoin="round"
+      />
+      <path
+        d={line((h) => h.wage)}
+        fill="none"
+        stroke="#34d399"
+        strokeWidth={2}
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function Arrow({ pct }: { pct: number }) {
+  if (Math.abs(pct) < 0.1) return <span className="text-cyan-200/60">▬</span>;
+  return pct > 0 ? (
+    <span className="text-emerald-400">▲</span>
+  ) : (
+    <span className="text-rose-400">▼</span>
+  );
+}
+
+/** The shared economy: today's cost of living and wages, and where they're heading. */
+export function EconomyPanel() {
+  const { eco } = useEconomy();
+  const def = ECONOMY_PHASES[eco.phase];
+  const pricePct = pctFromNormal(eco.priceIndex);
+  const wagePct = pctFromNormal(eco.wageIndex);
+  // What one pay packet buys compared with the start of the game.
+  const buyingPower = Math.round((eco.wageIndex / eco.priceIndex) * 100);
+  return (
+    <div className="accent-card rounded-2xl bg-card p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-cyan-300">
+          Economy
+        </p>
+        <span
+          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${TONE_BADGE[def.tone]}`}
+        >
+          {def.emoji} {def.label}
+        </span>
+      </div>
+      <p className="mb-3 text-[11px] leading-snug text-cyan-100/70">
+        {def.summary}
+      </p>
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <div className="rounded-lg border border-rose-400/30 bg-rose-500/5 p-2">
+          <p className="text-[10px] uppercase tracking-wider text-rose-200/70">
+            Prices
+          </p>
+          <p className="font-mono text-sm font-bold text-rose-300">
+            {formatPct(pricePct)}
+          </p>
+          <p className="text-[10px] text-cyan-100/60">
+            <Arrow pct={eco.priceChange} /> {formatPct(eco.priceChange, 1)} last
+            round
+          </p>
+        </div>
+        <div className="rounded-lg border border-emerald-400/30 bg-emerald-500/5 p-2">
+          <p className="text-[10px] uppercase tracking-wider text-emerald-200/70">
+            Wages
+          </p>
+          <p className="font-mono text-sm font-bold text-emerald-300">
+            {formatPct(wagePct)}
+          </p>
+          <p className="text-[10px] text-cyan-100/60">
+            <Arrow pct={eco.wageChange} /> {formatPct(eco.wageChange, 1)} last
+            round
+          </p>
+        </div>
+      </div>
+      <div className="mt-2 text-cyan-200/60">
+        <EconomySparkline history={eco.history} />
+        <p className="flex items-center justify-between text-[10px]">
+          <span>
+            <span className="text-rose-400">━</span> prices{" "}
+            <span className="ml-1 text-emerald-400">━</span> wages
+          </span>
+          <span>
+            Pay buys{" "}
+            <strong
+              className={
+                buyingPower >= 100 ? "text-emerald-300" : "text-rose-300"
+              }
+            >
+              {buyingPower}%
+            </strong>{" "}
+            of normal
+          </span>
+        </p>
+      </div>
     </div>
   );
 }

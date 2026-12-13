@@ -9,6 +9,7 @@ import {
 import type { LeisureId } from "@/lib/game/validators";
 import { useGame } from "./GameContext";
 import { ActionButton, ScreenCard } from "./ui";
+import { Price, PriceNote, useEconomy } from "../../../hooks/useEconomy";
 
 const ROW =
   "accent-card flex items-center justify-between rounded-xl p-3 transition hover:border-cyan-400/70 hover:shadow-[0_0_14px_var(--accent-400)]";
@@ -19,11 +20,13 @@ const META = "text-xs text-cyan-300/80";
 
 export function Mall() {
   const { player } = useGame();
+  const { price } = useEconomy();
   return (
     <ScreenCard
       title="Shopping Mall"
       subtitle="Buy items to improve your life. Each item can only be bought once."
     >
+      <PriceNote />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {shopItems.map((item) => {
           const owned = player.possessions.includes(item.name);
@@ -40,13 +43,13 @@ export function Mall() {
                 <div className="min-w-0">
                   <p className={`${NAME} truncate text-base`}>{item.name}</p>
                   <p className={META}>
-                    ${item.price}
+                    <Price base={item.price} />
                     {item.happiness ? ` · +${item.happiness} 😊` : ""}
                   </p>
                 </div>
                 <ActionButton
                   action={{ type: "buyItem", itemName: item.name }}
-                  disabled={owned || player.cash < item.price}
+                  disabled={owned || player.cash < price(item.price)}
                 >
                   {owned ? "Owned" : "Buy"}
                 </ActionButton>
@@ -61,11 +64,13 @@ export function Mall() {
 
 export function FastFood() {
   const { player } = useGame();
+  const { price } = useEconomy();
   return (
     <ScreenCard
       title="Python Burgers"
       subtitle="Each meal takes 10 time units. Better food restores more energy, and tired workers earn less."
     >
+      <PriceNote />
       <p className="mb-2 text-sm text-cyan-100">
         Energy:{" "}
         <strong className="accent-gradient-text">
@@ -88,13 +93,13 @@ export function FastFood() {
               <div>
                 <p className={NAME}>{m.name}</p>
                 <p className={META}>
-                  ${m.price} · +{m.energy} ⚡ · +{m.happiness} 😊 ·{" "}
-                  {m.health > 0 ? `+${m.health}` : m.health} ❤️
+                  <Price base={m.price} /> · +{m.energy} ⚡ · +{m.happiness} 😊
+                  · {m.health > 0 ? `+${m.health}` : m.health} ❤️
                 </p>
               </div>
               <ActionButton
                 action={{ type: "buyMeal", mealId: m.id }}
-                disabled={player.cash < m.price}
+                disabled={player.cash < price(m.price)}
               >
                 Eat
               </ActionButton>
@@ -107,11 +112,13 @@ export function FastFood() {
 
 export function HealingCentre() {
   const { player } = useGame();
+  const { price } = useEconomy();
   return (
     <ScreenCard
       title="Zen Healing Centre"
       subtitle="Boosts relationship health and happiness (15 time units)."
     >
+      <PriceNote />
       <p className="mb-2 text-sm text-cyan-100">
         Health:{" "}
         <strong className="accent-gradient-text">
@@ -125,12 +132,12 @@ export function HealingCentre() {
             <div>
               <p className={NAME}>{s.name}</p>
               <p className={META}>
-                ${s.price} · +{s.health} ❤️ · +{s.happiness} 😊
+                <Price base={s.price} /> · +{s.health} ❤️ · +{s.happiness} 😊
               </p>
             </div>
             <ActionButton
               action={{ type: "healing", serviceId: s.id }}
-              disabled={player.cash < s.price}
+              disabled={player.cash < price(s.price)}
             >
               Book
             </ActionButton>
@@ -143,12 +150,14 @@ export function HealingCentre() {
 
 export function LeisureCentre() {
   const { player } = useGame();
+  const { price } = useEconomy();
   const ids = Object.keys(leisureActivities) as LeisureId[];
   return (
     <ScreenCard
       title="Leisure Center"
       subtitle="Have fun and recover your spirits."
     >
+      <PriceNote />
       <div className="grid gap-2 sm:grid-cols-2">
         {ids.map((id) => {
           const a = leisureActivities[id];
@@ -157,12 +166,13 @@ export function LeisureCentre() {
               <div>
                 <p className={NAME}>{a.name}</p>
                 <p className={META}>
-                  {a.description} · ${a.cost} · {a.time}⏱ · +{a.happiness} 😊
+                  {a.description} · <Price base={a.cost} /> · {a.time}⏱ · +
+                  {a.happiness} 😊
                 </p>
               </div>
               <ActionButton
                 action={{ type: "leisure", activity: id }}
-                disabled={player.cash < a.cost}
+                disabled={player.cash < price(a.cost)}
               >
                 Go
               </ActionButton>

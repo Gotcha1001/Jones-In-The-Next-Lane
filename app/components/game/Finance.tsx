@@ -1,8 +1,13 @@
 "use client";
 
-import { INTEREST_RATE, MAX_WEEKLY_INTEREST } from "@/lib/game/engine";
+import {
+  currentInterestCap,
+  currentInterestRate,
+  weeklyInterest,
+} from "@/lib/game/engine";
 import { useGame } from "./GameContext";
 import { ActionButton, ScreenCard } from "./ui";
+import { PriceNote, useEconomy } from "../../../hooks/useEconomy";
 import { useSharedState } from "@/hooks/useSharedState";
 
 const ROW =
@@ -14,6 +19,7 @@ const INPUT =
 
 export function Bank() {
   const { player, core } = useGame();
+  const { eco } = useEconomy();
   const [amount, setAmount] = useSharedState<number>("bank-amount", 50);
   const [qty, setQty] = useSharedState<number>("bank-qty", 1);
   const { savings, lastInterestWeek } = player.bankAccount;
@@ -23,8 +29,9 @@ export function Bank() {
     <div className="space-y-4">
       <ScreenCard
         title="Python Bank"
-        subtitle={`Savings earn ${Math.round(INTEREST_RATE * 100)}% interest (max $${MAX_WEEKLY_INTEREST}), collectable once per week.`}
+        subtitle={`Savings earn ${(currentInterestRate(eco) * 100).toFixed(1)}% interest (max $${currentInterestCap(eco)}), collectable once per week. The bank cuts rates in a recession and raises them when prices run hot. Inflation quietly shrinks what your savings can buy.`}
       >
+        <PriceNote />
         <div className="mb-3 flex gap-6 text-sm text-cyan-100">
           <p>
             Cash:{" "}
@@ -67,7 +74,9 @@ export function Bank() {
             variant="outline"
             disabled={interestDone || savings <= 0}
           >
-            {interestDone ? "Interest collected" : "Collect interest"}
+            {interestDone
+              ? "Interest collected"
+              : `Collect interest (+$${weeklyInterest(savings, eco)})`}
           </ActionButton>
         </div>
       </ScreenCard>

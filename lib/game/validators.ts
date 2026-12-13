@@ -128,6 +128,13 @@ export const vPlayer = v.object({
   /** Subjects the player has paid tuition for. (Missing in older saves.) */
   enrolled: v.optional(v.array(v.string())),
   possessions: v.array(v.string()),
+  /**
+   * What the player actually paid for each possession (prices float with the
+   * economy). The pawn broker pays a share of THIS, so buying cheap in a
+   * recession and pawning dear in an inflation spike is not a money machine.
+   * Missing in older saves (they fall back to the list price).
+   */
+  paid: v.optional(v.record(v.string(), v.number())),
   location: vLocationId,
   week: v.number(),
   timeLeft: v.number(),
@@ -164,6 +171,52 @@ export const vLogEntry = v.object({
   at: v.number(),
 });
 
+// ── The economy (prices and wages that rise and fall) ───────────────────────
+export const vEconomyPhase = v.union(
+  v.literal("stable"),
+  v.literal("recession"),
+  v.literal("recovery"),
+  v.literal("boom"),
+  v.literal("inflation"),
+  v.literal("correction"),
+);
+
+/** One point of the price / wage history (drawn as a sparkline). */
+export const vEconomyPoint = v.object({
+  round: v.number(),
+  price: v.number(),
+  wage: v.number(),
+});
+
+/**
+ * The shared economy. Everyone in the game lives in the same one:
+ *  - `priceIndex` multiplies the cost of everything (shops, meals, rent,
+ *    tuition, dates…). 1 = the normal price list.
+ *  - `wageIndex` multiplies every salary. 1 = the normal pay.
+ * Both move once per round (when every player has had their week).
+ */
+export const vEconomy = v.object({
+  phase: vEconomyPhase,
+  /** Rounds before the phase may change (hidden from players on purpose). */
+  roundsLeft: v.number(),
+  priceIndex: v.number(),
+  wageIndex: v.number(),
+  /** % change of each index in the most recent round. */
+  priceChange: v.number(),
+  wageChange: v.number(),
+  history: v.array(vEconomyPoint),
+});
+
+/** A headline the economy made this round (shown in the weekend recap). */
+export const vEconomyNews = v.object({
+  kind: v.union(v.literal("phase"), v.literal("shock")),
+  phase: vEconomyPhase,
+  title: v.string(),
+  text: v.string(),
+  priceChange: v.number(),
+  wageChange: v.number(),
+});
+
 export const vLastEvent = v.union(
   v.null(),
   v.object({
@@ -183,6 +236,8 @@ export const vLastEvent = v.union(
     ),
     /** Health change caused by the random event itself (negative = illness). */
     healthChange: v.optional(v.number()),
+    /** Set when the economy made news this round (a new phase or a shock). */
+    news: v.optional(vEconomyNews),
   }),
 );
 
@@ -220,6 +275,8 @@ export const vGameCore = v.object({
   log: v.array(vLogEntry),
   lastEvent: vLastEvent,
   // Optional so games saved before these existed still validate.
+  /** Prices & wages. Missing in older saves → treated as a steady economy. */
+  economy: v.optional(vEconomy),
   openPlace: v.optional(vOpenPlace),
   /** Selections/inputs on the open place screen, shared with all players. */
   ui: v.optional(
@@ -285,6 +342,10 @@ export type Seat = Infer<typeof vSeat>;
 export type Stock = Infer<typeof vStock>;
 export type LogEntry = Infer<typeof vLogEntry>;
 export type LastEvent = Infer<typeof vLastEvent>;
+export type EconomyPhase = Infer<typeof vEconomyPhase>;
+export type Economy = Infer<typeof vEconomy>;
+export type EconomyPoint = Infer<typeof vEconomyPoint>;
+export type EconomyNews = Infer<typeof vEconomyNews>;
 export type GameCore = Infer<typeof vGameCore>;
 export type GameAction = Infer<typeof vGameAction>;
 export type GameMode = Infer<typeof vGameMode>;

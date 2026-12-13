@@ -18,6 +18,16 @@ import { FREE_TRAVEL_CHANCE, locations, TRAVEL_TIME } from "./data/locations";
 import { pickRandomEvent } from "./data/randomEvents";
 import type { EventStat } from "./data/randomEvents";
 import {
+  createEconomy,
+  describeEconomyMove,
+  getEconomy,
+  interestMultiplier,
+  scalePrice,
+  scaleWage,
+  stepEconomy,
+  stockDriftFor,
+} from "./data/economy";
+import {
   apartmentTiers,
   healingServices,
   HEALING_TIME,
@@ -36,6 +46,8 @@ import {
   upgradeFee,
 } from "./data/services";
 import type {
+  Economy,
+  EconomyNews,
   GameAction,
   GameCore,
   Goals,
@@ -48,9 +60,16 @@ import type {
 // ── Constants ───────────────────────────────────────────────────────────────
 export const STARTING_CASH = 200;
 export const WEEK_LENGTH = 100;
-/** Weekly savings interest (2 %), so it stays a small bonus next to wages. */
+/**
+ * Base weekly savings interest (2 %), so it stays a small bonus next to wages.
+ * The bank raises it in hot economies and cuts it in recessions
+ * (see `interestMultiplier`).
+ */
 export const INTEREST_RATE = 0.02;
-/** Most interest one weekly collection can ever pay (hit at $1,250 saved). */
+/**
+ * Most interest one weekly collection can pay at normal prices (hit at $1,250
+ * saved). The cap floats with the cost of living.
+ */
 export const MAX_WEEKLY_INTEREST = 25;
 export const RENT_INTERVAL_WEEKS = 4;
 export const MAX_LOG_ENTRIES = 40;
@@ -147,6 +166,42 @@ const clamp = (n: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, n));
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+/** `record` without `key` (used to forget the price paid for a pawned item). */
+function withoutKey(
+  record: Readonly<Record<string, number>> | undefined,
+  key: string,
+): Record<string, number> {
+  const next: Record<string, number> = {};
+  for (const [k, v] of Object.entries(record ?? {})) {
+    if (k !== key) next[k] = v;
+  }
+  return next;
+}
+
+// ── Economy-aware money helpers (shared by the engine, the bot and the UI) ──
+/** The savings rate the bank pays right now. */
+export function currentInterestRate(eco?: Economy): number {
+  return INTEREST_RATE * interestMultiplier(eco);
+}
+
+/** The most one weekly interest collection can pay right now. */
+export function currentInterestCap(eco?: Economy): number {
+  return scalePrice(MAX_WEEKLY_INTEREST, eco);
+}
+
+/** Interest a weekly collection pays on `savings` right now. */
+export function weeklyInterest(savings: number, eco?: Economy): number {
+  return Math.min(
+    Math.floor(savings * currentInterestRate(eco)),
+    currentInterestCap(eco),
+  );
+}
+
+/** The rent due right now. The stored `rentAmount` is the tier's base rent. */
+export function currentRent(rentAmount: number, eco?: Economy): number {
+  return scalePrice(rentAmount, eco);
+}
+
 function setAt<T>(arr: readonly T[], index: number, value: T): T[] {
   return arr.map((item, i) => (i === index ? value : item));
 }
@@ -222,6 +277,7 @@ export function createGame(players: readonly NewPlayerInput[]): GameCore {
     currentSeat: 0,
     round: 1,
     market: INITIAL_STOCKS.map((s) => ({ ...s })),
+    economy: createEconomy(1),
     log: [],
     lastEvent: null,
     winnerSeat: null,
@@ -360,6 +416,7 @@ function applyAction(
   p: PlayerState,
   action: GameAction,
   market: readonly Stock[],
+  eco: Economy,
   rng: () => number,
 ): HandlerResult {
   const required = REQUIRED_LOCATION[action.type];
@@ -444,7 +501,8 @@ function applyAction(
       const name = subjectName(action.subject);
       if (isEnrolled(p, action.subject))
         return fail(`You're already registered for ${name}.`);
-      const fee = subjectTuition(action.subject);
+      // Tuition floats with the cost of living.
+      const fee = scalePrice(subjectTuition(action.subject), eco);
       if (p.cash < fee)
         return fail(
           `${name} tuition is $${fee} and you only have $${Math.floor(p.cash)}.`,
@@ -466,7 +524,7 @@ function applyAction(
         return fail("Study at the University, or at home in your apartment.");
       if (!isEnrolled(p, action.subject))
         return fail(
-          `Register and pay tuition ($${subjectTuition(action.subject)}) for ${subjectName(action.subject)} before studying it.`,
+          `Register and pay tuition ($${scalePrice(subjectTuition(action.subject), eco)}) for ${subjectName(action.subject)} before studying it.`,
         );
       const hours = atHome ? 1 : Math.floor(action.hours);
       if (hours < 1 || hours > 10) return fail("Study between 1 and 10 hours.");
@@ -498,8 +556,10 @@ function applyAction(
     case "work": {
       const job = p.jobTitle ? findJob(p.jobTitle) : undefined;
       if (!job) return fail("You need to get a job first!");
-      // Tired workers earn less.
-      let salary = Math.round(job.salary * energyFactor(p.energy));
+      // Pay floats with the economy; tired workers earn less.
+      let salary = Math.round(
+        scaleWage(job.salary, eco) * energyFactor(p.energy),
+      );
       let garnish = "";
       if (p.rental.hasApartment && p.rental.rentDue) {
         const cut = Math.floor(salary * 0.2);
@@ -525,7 +585,9 @@ function applyAction(
       if (p.timeLeft <= 0) return fail("There's no time left this week.");
       // A "shift" is SHIFT_TIME units; the rest of the week pays pro rata.
       const shifts = p.timeLeft / SHIFT_TIME;
-      let salary = Math.round(job.salary * shifts * energyFactor(p.energy));
+      let salary = Math.round(
+        scaleWage(job.salary, eco) * shifts * energyFactor(p.energy),
+      );
       let garnish = "";
       if (p.rental.hasApartment && p.rental.rentDue) {
         const cut = Math.floor(salary * 0.2);
@@ -605,18 +667,21 @@ function applyAction(
       if (!item) return fail("That item doesn't exist.");
       if (p.possessions.includes(item.name))
         return fail(`You already own ${item.name}.`);
-      if (p.cash < item.price)
+      const price = scalePrice(item.price, eco);
+      if (p.cash < price)
         return fail(`You don't have enough money to buy ${item.name}.`);
       return done(
         {
           ...p,
-          cash: round2(p.cash - item.price),
+          cash: round2(p.cash - price),
           possessions: [...p.possessions, item.name],
+          // Remember what it cost: the pawn broker pays a share of THIS.
+          paid: { ...(p.paid ?? {}), [item.name]: price },
           happiness: item.happiness
             ? Math.min(p.happiness + item.happiness, 100)
             : p.happiness,
         },
-        `You bought ${item.name} for $${item.price}!`,
+        `You bought ${item.name} for $${price}!`,
       );
     }
 
@@ -625,18 +690,20 @@ function applyAction(
       if (!item || item.food) return fail("You can't pawn that.");
       if (!p.possessions.includes(item.name))
         return fail(`You don't own ${item.name}.`);
-      const offer = pawnValue(item);
+      const paidPrice = p.paid?.[item.name] ?? item.price;
+      const offer = pawnValue(item, p.paid?.[item.name]);
       return done(
         {
           ...p,
           cash: round2(p.cash + offer),
           possessions: p.possessions.filter((n) => n !== item.name),
+          paid: withoutKey(p.paid, item.name),
           // Hand back the happiness it gave you, so buy/pawn can't be farmed.
           happiness: item.happiness
             ? Math.max(p.happiness - item.happiness, 0)
             : p.happiness,
         },
-        `You pawned ${item.name} for $${offer} (you paid $${item.price}).` +
+        `You pawned ${item.name} for $${offer} (you paid $${paidPrice}).` +
           (item.happiness ? ` -${item.happiness} happiness.` : ""),
       );
     }
@@ -644,7 +711,8 @@ function applyAction(
     case "buyMeal": {
       const meal = meals.find((m) => m.id === action.mealId);
       if (!meal) return fail("That meal doesn't exist.");
-      if (p.cash < meal.price)
+      const mealPrice = scalePrice(meal.price, eco);
+      if (p.cash < mealPrice)
         return fail("You don't have enough cash for that meal.");
       // Only the first meal of the week changes your health (so you can't
       // farm health with cheap seconds); every meal restores energy.
@@ -657,7 +725,7 @@ function applyAction(
       return done(
         {
           ...p,
-          cash: round2(p.cash - meal.price),
+          cash: round2(p.cash - mealPrice),
           energy: clamp(p.energy + meal.energy, 0, 100),
           happiness: Math.min(p.happiness + meal.happiness, 100),
           relationship: {
@@ -678,12 +746,13 @@ function applyAction(
     case "healing": {
       const svc = healingServices.find((s) => s.id === action.serviceId);
       if (!svc) return fail("That service doesn't exist.");
-      if (p.cash < svc.price)
+      const svcPrice = scalePrice(svc.price, eco);
+      if (p.cash < svcPrice)
         return fail("You don't have enough cash for that service.");
       return done(
         {
           ...p,
-          cash: round2(p.cash - svc.price),
+          cash: round2(p.cash - svcPrice),
           happiness: Math.min(p.happiness + svc.happiness, 100),
           relationship: {
             ...p.relationship,
@@ -697,12 +766,13 @@ function applyAction(
 
     case "leisure": {
       const act = leisureActivities[action.activity];
-      if (p.cash < act.cost)
+      const leisureCost = scalePrice(act.cost, eco);
+      if (p.cash < leisureCost)
         return fail(`You don't have enough cash for ${act.name}.`);
       return done(
         {
           ...p,
-          cash: round2(p.cash - act.cost),
+          cash: round2(p.cash - leisureCost),
           happiness: Math.min(p.happiness + act.happiness, 100),
         },
         `You enjoyed ${act.name} and gained ${act.happiness} happiness!`,
@@ -714,12 +784,13 @@ function applyAction(
       if (p.rental.hasApartment)
         return fail("You already have an apartment — upgrade it instead.");
       const tier = apartmentTiers[action.tier];
-      if (p.cash < tier.deposit)
-        return fail(`You need $${tier.deposit} for the deposit.`);
+      const deposit = scalePrice(tier.deposit, eco);
+      if (p.cash < deposit)
+        return fail(`You need $${deposit} for the deposit.`);
       return done(
         {
           ...p,
-          cash: p.cash - tier.deposit,
+          cash: p.cash - deposit,
           rental: {
             ...p.rental,
             hasApartment: true,
@@ -729,7 +800,7 @@ function applyAction(
             missedPayments: 0,
           },
         },
-        `You rented a ${action.tier} apartment for $${tier.rentAmount}/month with a $${tier.deposit} deposit.`,
+        `You rented a ${action.tier} apartment for $${currentRent(tier.rentAmount, eco)}/month with a $${deposit} deposit.`,
         15,
       );
     }
@@ -741,7 +812,7 @@ function applyAction(
       if (tierOrder.indexOf(action.tier) <= tierOrder.indexOf(current)) {
         return fail("You can only upgrade to a better apartment.");
       }
-      const fee = upgradeFee(current, action.tier);
+      const fee = scalePrice(upgradeFee(current, action.tier), eco);
       if (p.cash < fee) return fail(`You need $${fee} for the upgrade fee.`);
       return done(
         {
@@ -754,7 +825,7 @@ function applyAction(
             rentDue: false,
           },
         },
-        `You upgraded to a ${action.tier} apartment! New rent is $${apartmentTiers[action.tier].rentAmount}/month.`,
+        `You upgraded to a ${action.tier} apartment! New rent is $${currentRent(apartmentTiers[action.tier].rentAmount, eco)}/month.`,
         15,
       );
     }
@@ -767,12 +838,14 @@ function applyAction(
       if (!p.rental.rentDue && weeksSince < RENT_INTERVAL_WEEKS) {
         return fail("You've already paid your rent for this month!");
       }
-      if (p.cash < p.rental.rentAmount)
-        return fail(`You need $${p.rental.rentAmount} to pay the rent.`);
+      // Rent is indexed to the cost of living: you pay today's rate.
+      const rentNow = currentRent(p.rental.rentAmount, eco);
+      if (p.cash < rentNow)
+        return fail(`You need $${rentNow} to pay the rent.`);
       return done(
         {
           ...p,
-          cash: p.cash - p.rental.rentAmount,
+          cash: p.cash - rentNow,
           rental: {
             ...p.rental,
             lastPaidWeek: p.week,
@@ -780,7 +853,7 @@ function applyAction(
             missedPayments: 0,
           },
         },
-        `You paid your rent of $${p.rental.rentAmount}.`,
+        `You paid your rent of $${rentNow}.`,
         5,
       );
     }
@@ -828,10 +901,8 @@ function applyAction(
       if (p.bankAccount.lastInterestWeek === p.week) {
         return fail("You've already collected interest this week.");
       }
-      const interest = Math.min(
-        Math.floor(p.bankAccount.savings * INTEREST_RATE),
-        MAX_WEEKLY_INTEREST,
-      );
+      // The bank's rate (and cap) follow the economy.
+      const interest = weeklyInterest(p.bankAccount.savings, eco);
       return done(
         {
           ...p,
@@ -915,12 +986,13 @@ function applyAction(
       ) {
         return fail("You can only go on dates with your partner.");
       }
-      if (p.cash < person.datePrice)
+      const datePrice = scalePrice(person.datePrice, eco);
+      if (p.cash < datePrice)
         return fail("You don't have enough cash for this date.");
       return done(
         {
           ...p,
-          cash: p.cash - person.datePrice,
+          cash: p.cash - datePrice,
           happiness: Math.min(p.happiness + person.happinessBoost, 100),
           relationship: {
             ...p.relationship,
@@ -1026,6 +1098,8 @@ function symmetricNoise(rng: () => number): number {
 function updateMarket(
   market: readonly Stock[],
   rng: () => number,
+  /** Extra % every stock drifts this round (the economy's mood). */
+  drift = 0,
 ): { market: Stock[]; event: MarketEvent } {
   const roll = rng();
   const event: MarketEvent =
@@ -1039,7 +1113,7 @@ function updateMarket(
 
   const next = market.map((s) => {
     const vol = STOCK_VOLATILITY[s.id] ?? DEFAULT_VOLATILITY;
-    let changePercent = symmetricNoise(rng) * vol; // mean 0, no built-in upside
+    let changePercent = symmetricNoise(rng) * vol + drift; // economy-driven drift
     if (event) {
       const shock = shockBase * (vol / DEFAULT_VOLATILITY);
       changePercent += event === "crash" ? -shock : shock;
@@ -1119,7 +1193,13 @@ export function performAction(
     };
   }
 
-  const result = applyAction(player, action, core.market, rng);
+  const result = applyAction(
+    player,
+    action,
+    core.market,
+    getEconomy(core),
+    rng,
+  );
   if (!result.ok) return { ok: false, error: result.error };
 
   let next: GameCore = {
@@ -1245,7 +1325,8 @@ function rollWeek(
     | { cost: number; timeLost: number; healthLost: number }
     | undefined;
   if (before.ateThisWeek === false) {
-    const cost = Math.min(DOCTOR_BILL, p.cash);
+    // The doctor's bill follows the cost of living.
+    const cost = Math.min(scalePrice(DOCTOR_BILL, getEconomy(next)), p.cash);
     const healthBefore = p.relationship.health;
     const healthAfter = clamp(healthBefore - MISSED_MEAL_HEALTH_LOSS, 0, 100);
     const energyBefore = p.energy;
@@ -1323,10 +1404,38 @@ function rollWeek(
   const nextSeat = total > 1 ? (seat + 1) % total : seat;
   let round = next.round;
   let market = next.market;
+  let economy = getEconomy(next);
+  let economyNews: EconomyNews | null = null;
   if (nextSeat <= seat) {
-    // Everyone has had their week → a round passes and the stock market moves.
+    // Everyone has had their week → a round passes. The economy lurches (a
+    // new phase, a shock or just a drift in prices and wages) and the stock
+    // market moves with it.
     round += 1;
-    const result = updateMarket(market, rng);
+    const stepped = stepEconomy(economy, round, rng);
+    economy = stepped.economy;
+    economyNews = stepped.news;
+    if (economyNews) {
+      const headline = `📰 ${economyNews.title} ${economyNews.text} ${describeEconomyMove(
+        economyNews.priceChange,
+        economyNews.wageChange,
+      )}`;
+      next = pushLog(next, seat, headline, now);
+      summary += ` 📰 ${economyNews.title} ${describeEconomyMove(
+        economyNews.priceChange,
+        economyNews.wageChange,
+      )}`;
+    } else if (
+      Math.abs(economy.priceChange) >= 1 ||
+      Math.abs(economy.wageChange) >= 1
+    ) {
+      next = pushLog(
+        next,
+        seat,
+        `📊 ${describeEconomyMove(economy.priceChange, economy.wageChange)}`,
+        now,
+      );
+    }
+    const result = updateMarket(market, rng, stockDriftFor(economy));
     market = result.market;
     if (result.event === "crash")
       next = pushLog(
@@ -1345,7 +1454,19 @@ function rollWeek(
   }
   if (total > 1) summary += ` ${players[nextSeat].name}'s turn!`;
 
-  next = { ...next, players, currentSeat: nextSeat, round, market };
+  next = {
+    ...next,
+    players,
+    currentSeat: nextSeat,
+    round,
+    market,
+    economy,
+    // The weekend recap carries the economy's headline (if there was one).
+    lastEvent:
+      economyNews && next.lastEvent
+        ? { ...next.lastEvent, news: economyNews }
+        : next.lastEvent,
+  };
   // Winner might emerge from a favourable random event.
   if (evaluateGoals(p).achieved) {
     next = {
