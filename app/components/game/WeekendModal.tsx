@@ -4,6 +4,8 @@ import { useEffect, useRef } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
 import { PlayerAvatar } from "@/app/components/PlayerAvatar";
+import { ECONOMY_PHASES, formatPct } from "@/lib/game/data/economy";
+import type { EconomyNews } from "@/lib/game/validators";
 import { ModalPortal } from "./ModalProtal";
 
 export interface WeekendInfo {
@@ -19,6 +21,8 @@ export interface WeekendInfo {
   doctor?: { cost: number; timeLost: number; healthLost?: number };
   /** Health change caused by the random event (negative = illness/injury). */
   healthChange?: number;
+  /** The economy made headlines this round (a new phase or a sudden shock). */
+  news?: EconomyNews;
   title: string;
   description: string;
 }
@@ -241,6 +245,57 @@ export default function WeekendModal({
                           </p>
                         )}
                     </div>
+
+                    {/* Breaking news: the economy just lurched */}
+                    {info.news && (
+                      <div
+                        className={`relative border p-4 pl-5 ${
+                          // Red when pay now buys less, green when it buys more.
+                          info.news.wageChange < info.news.priceChange
+                            ? "border-red-500/50 bg-red-500/10"
+                            : "border-emerald-400/50 bg-emerald-400/10"
+                        }`}
+                      >
+                        <span
+                          className="absolute inset-y-0 left-0 w-1"
+                          style={{
+                            background:
+                              "linear-gradient(180deg,var(--c1),var(--c3))",
+                          }}
+                        />
+                        <p className="font-mono text-[10px] uppercase tracking-[0.3em] text-[color:var(--wk-faint)]">
+                          📰 Breaking news ·{" "}
+                          {ECONOMY_PHASES[info.news.phase].emoji}{" "}
+                          {ECONOMY_PHASES[info.news.phase].label}
+                        </p>
+                        <p className="mt-1 text-xl font-black uppercase tracking-tight">
+                          {info.news.title}
+                        </p>
+                        <p className="mt-1 text-sm text-[color:var(--wk-muted)]">
+                          {info.news.text}
+                        </p>
+                        <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs font-bold uppercase tracking-widest">
+                          <span
+                            className={
+                              info.news.priceChange > 0
+                                ? "text-red-400"
+                                : "text-emerald-400"
+                            }
+                          >
+                            🏷 Prices {formatPct(info.news.priceChange, 1)}
+                          </span>
+                          <span
+                            className={
+                              info.news.wageChange < 0
+                                ? "text-red-400"
+                                : "text-emerald-400"
+                            }
+                          >
+                            💼 Wages {formatPct(info.news.wageChange, 1)}
+                          </span>
+                        </p>
+                      </div>
+                    )}
 
                     {/* Forgot to eat: doctor's bill */}
                     {info.doctor && (

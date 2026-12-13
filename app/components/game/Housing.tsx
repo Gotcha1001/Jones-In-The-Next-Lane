@@ -13,12 +13,13 @@ import {
   upgradeFee,
 } from "@/lib/game/data/services";
 import type { HomeActivity } from "@/lib/game/validators";
-import { RENT_INTERVAL_WEEKS } from "@/lib/game/engine";
+import { currentRent, RENT_INTERVAL_WEEKS } from "@/lib/game/engine";
 import { pawnValue, shopItems } from "@/lib/game/data/items";
 import { datingOptions } from "@/lib/game/data/dating";
 import { PlayerAvatar } from "../PlayerAvatar";
 import { useGame } from "./GameContext";
 import { ActionButton, ScreenCard } from "./ui";
+import { Price, PriceNote, useEconomy } from "../../../hooks/useEconomy";
 import ActivityModal, { type ActivityInfo } from "./ActivityModal";
 
 const ROW =
@@ -39,7 +40,10 @@ const ACTIVITY_KIND: Partial<Record<HomeActivity, ActivityInfo["kind"]>> = {
 
 export function RentalOffice() {
   const { player } = useGame();
+  const { eco, price } = useEconomy();
   const { rental } = player;
+  // `rentAmount` is the tier's base rent; what you owe floats with prices.
+  const rentNow = currentRent(rental.rentAmount, eco);
   const current = rental.hasApartment ? tierFromRent(rental.rentAmount) : null;
   const weeksSince =
     rental.lastPaidWeek !== null ? player.week - rental.lastPaidWeek : 0;
@@ -48,8 +52,9 @@ export function RentalOffice() {
   return (
     <ScreenCard
       title="Rental Office"
-      subtitle="Rent an apartment, upgrade it, and pay your rent on time."
+      subtitle="Rent an apartment, upgrade it, and pay your rent on time. Rent, deposits and fees follow the cost of living."
     >
+      <PriceNote />
       {rental.hasApartment ? (
         <p
           className={`mb-3 text-sm ${
@@ -57,8 +62,8 @@ export function RentalOffice() {
           }`}
         >
           {rental.rentDue
-            ? `⚠️ Rent of $${rental.rentAmount} is overdue — 20% of wages are garnished.`
-            : `Your rent is $${rental.rentAmount}/month. Next payment due in ${nextDue} week(s).`}
+            ? `⚠️ Rent of $${rentNow} is overdue — 20% of wages are garnished.`
+            : `Your rent is $${rentNow}/month. Next payment due in ${nextDue} week(s).`}
         </p>
       ) : (
         <p className="mb-3 text-sm text-cyan-300/80">
@@ -78,16 +83,23 @@ export function RentalOffice() {
             <div key={tier} className={isCurrent ? TIER_CURRENT : TIER}>
               <p className="font-semibold text-white">{t.label}</p>
               <p className={META}>
-                ${t.rentAmount}/month ·{" "}
-                {current === null
-                  ? `$${t.deposit} deposit`
-                  : `$${cost} upgrade`}
+                <Price base={t.rentAmount} />
+                /month ·{" "}
+                {current === null ? (
+                  <>
+                    <Price base={t.deposit} /> deposit
+                  </>
+                ) : (
+                  <>
+                    <Price base={cost} /> upgrade
+                  </>
+                )}
               </p>
               <div className="mt-2">
                 {current === null ? (
                   <ActionButton
                     action={{ type: "rentApartment", tier }}
-                    disabled={player.cash < t.deposit}
+                    disabled={player.cash < price(t.deposit)}
                   >
                     Rent
                   </ActionButton>
@@ -98,7 +110,7 @@ export function RentalOffice() {
                 ) : (
                   <ActionButton
                     action={{ type: "upgradeApartment", tier }}
-                    disabled={below || player.cash < cost}
+                    disabled={below || player.cash < price(cost)}
                   >
                     Upgrade
                   </ActionButton>
@@ -113,9 +125,9 @@ export function RentalOffice() {
         <div className="mt-4">
           <ActionButton
             action={{ type: "payRent" }}
-            disabled={player.cash < rental.rentAmount}
+            disabled={player.cash < rentNow}
           >
-            Pay rent (${rental.rentAmount})
+            Pay rent (${rentNow})
           </ActionButton>
         </div>
       )}
@@ -125,6 +137,7 @@ export function RentalOffice() {
 
 export function Apartment() {
   const { player } = useGame();
+  const { price } = useEconomy();
   const [activity, setActivity] = useState<ActivityInfo | null>(null);
   // Pure, monotonic session id (replaces Date.now(), which React forbids in render).
   const [sessionCount, setSessionCount] = useState(0);
@@ -216,10 +229,10 @@ export function Apartment() {
             ) : (
               <ActionButton
                 action={{ type: "enrollSubject", subject: s.id }}
-                disabled={player.cash < subjectTuition(s.id)}
+                disabled={player.cash < price(subjectTuition(s.id))}
                 title="Pay tuition once to unlock this subject"
               >
-                Register ${subjectTuition(s.id).toLocaleString()}
+                Register <Price base={subjectTuition(s.id)} />
               </ActionButton>
             )}
           </div>
@@ -273,9 +286,9 @@ export function Apartment() {
           <div className="flex flex-wrap gap-2">
             <ActionButton
               action={{ type: "goOnDate", personId: partner.id }}
-              disabled={player.cash < partner.datePrice}
+              disabled={player.cash < price(partner.datePrice)}
             >
-              Date (${partner.datePrice})
+              Date (<Price base={partner.datePrice} />)
             </ActionButton>
             <ActionButton action={{ type: "breakUp" }} variant="destructive">
               Break up
@@ -328,7 +341,7 @@ export function Apartment() {
                     {item.name}
                   </span>
                   <span className="text-[10px] text-amber-300/90">
-                    Pawn ${pawnValue(item)}
+                    Pawn ${pawnValue(item, player.paid?.[item.name])}
                   </span>
                 </button>
                 {selected && (
@@ -338,9 +351,9 @@ export function Apartment() {
                     <ActionButton
                       action={{ type: "sellItem", itemName: item.name }}
                       className="w-full"
-                      title={`Sell for $${pawnValue(item)} (you paid $${item.price})`}
+                      title={`Sell for $${pawnValue(item, player.paid?.[item.name])} (you paid $${player.paid?.[item.name] ?? item.price})`}
                     >
-                      Pawn for ${pawnValue(item)}
+                      Pawn for ${pawnValue(item, player.paid?.[item.name])}
                     </ActionButton>
                     <button
                       type="button"

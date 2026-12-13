@@ -17,6 +17,7 @@ import {
 import type { SubjectId } from "@/lib/game/validators";
 import { useGame } from "./GameContext";
 import { ActionButton, ScreenCard } from "./ui";
+import { Price, PriceNote, Wage, useEconomy } from "../../../hooks/useEconomy";
 import { useSharedState } from "@/hooks/useSharedState";
 
 /* Accent-aware glow helpers (follow --accent-400, so they change with the picker) */
@@ -32,6 +33,7 @@ const GLOW_TEXT = {
 
 export function University() {
   const { player } = useGame();
+  const { price } = useEconomy();
   const [subject, setSubject] = useSharedState<SubjectId>(
     "uni-subject",
     "computerScience",
@@ -42,6 +44,7 @@ export function University() {
       title="University"
       subtitle="Register and pay tuition for a subject first, then study it. Subjects that lead to better-paid jobs cost more. Education is the average of the four core subjects; specialist subjects unlock extra careers."
     >
+      <PriceNote />
       <div className="grid gap-2 sm:grid-cols-2">
         {SUBJECTS.map((s) => {
           const selected = subject === s.id;
@@ -83,12 +86,12 @@ export function University() {
                 ) : (
                   <span
                     className={`font-mono font-semibold ${
-                      player.cash >= subjectTuition(s.id)
+                      player.cash >= price(subjectTuition(s.id))
                         ? "text-amber-300"
                         : "text-rose-300"
                     }`}
                   >
-                    Tuition ${subjectTuition(s.id).toLocaleString()}
+                    Tuition <Price base={subjectTuition(s.id)} />
                   </span>
                 )}
               </p>
@@ -128,14 +131,14 @@ export function University() {
           <>
             <ActionButton
               action={{ type: "enrollSubject", subject }}
-              disabled={player.cash < subjectTuition(subject)}
+              disabled={player.cash < price(subjectTuition(subject))}
               className="px-8"
             >
-              Register &amp; pay ${subjectTuition(subject).toLocaleString()}
+              Register &amp; pay <Price base={subjectTuition(subject)} />
             </ActionButton>
             <span className="text-xs text-muted-foreground">
-              {player.cash < subjectTuition(subject)
-                ? `You need $${(subjectTuition(subject) - Math.floor(player.cash)).toLocaleString()} more. `
+              {player.cash < price(subjectTuition(subject))
+                ? `You need $${(price(subjectTuition(subject)) - Math.floor(player.cash)).toLocaleString()} more. `
                 : ""}
               Pay tuition once to unlock {subjectName(subject)}.
             </span>
@@ -155,6 +158,7 @@ export function EmploymentOffice() {
       title="Employment Office"
       subtitle={`Current job: ${player.jobTitle ?? "none"}`}
     >
+      <PriceNote showPrices={false} showWages />
       {(player.missedShifts ?? 0) > 0 && (
         <p className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-sm text-amber-300">
           ⚠️ Your record shows {player.missedShifts} week(s) of missed shifts —
@@ -192,7 +196,8 @@ export function EmploymentOffice() {
                     className="accent-gradient-text font-semibold"
                     style={GLOW_TEXT}
                   >
-                    ${job.salary}/shift
+                    <Wage base={job.salary} />
+                    /shift
                   </span>
                 </p>
                 <p className="text-xs text-muted-foreground">
@@ -229,6 +234,7 @@ export function EmploymentOffice() {
 
 export function Workplace() {
   const { player } = useGame();
+  const { wage } = useEconomy();
   const job = player.jobTitle ? findJob(player.jobTitle) : undefined;
   if (!job) {
     return (
@@ -244,8 +250,9 @@ export function Workplace() {
   return (
     <ScreenCard
       title="Workplace"
-      subtitle={`${job.title} — $${job.salary} per shift`}
+      subtitle={`${job.title} — $${wage(job.salary)} per shift`}
     >
+      <PriceNote showPrices={false} showWages />
       {/* Warning stays red on purpose: it's a status colour, not an accent */}
       {overdue && (
         <p className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 p-2 text-sm text-red-500">
@@ -283,7 +290,7 @@ export function Workplace() {
           title="Work every time unit you have left and finish the week"
         >
           Work the rest of the week ({player.timeLeft}⏱ ≈ $
-          {Math.round((job.salary * player.timeLeft) / 15)})
+          {Math.round((wage(job.salary) * player.timeLeft) / 15)})
         </ActionButton>
       </div>
     </ScreenCard>

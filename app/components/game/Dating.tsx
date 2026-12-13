@@ -4,6 +4,7 @@ import { datingOptions } from "@/lib/game/data/dating";
 import { PlayerAvatar } from "../PlayerAvatar";
 import { useGame } from "./GameContext";
 import { ActionButton, ScreenCard } from "./ui";
+import { Price, PriceNote, useEconomy } from "../../../hooks/useEconomy";
 import { useSharedState } from "@/hooks/useSharedState";
 
 type Filter = "all" | "Male" | "Female";
@@ -12,6 +13,7 @@ const META = "text-xs leading-relaxed text-cyan-100/70";
 
 export function DatingOffice() {
   const { player } = useGame();
+  const { price } = useEconomy();
   const [filter, setFilter] = useSharedState<Filter>("dating-filter", "all");
   const rel = player.relationship;
   const list = rel.isDating
@@ -27,6 +29,8 @@ export function DatingOffice() {
           : "Find your special someone. (Health 80+ is part of the win goal.)"
       }
     >
+      <PriceNote />
+
       {/* Relationship vitals */}
       {rel.isDating && (
         <div className="cy-card mb-4 grid gap-4 p-4 sm:grid-cols-2">
@@ -111,9 +115,9 @@ export function DatingOffice() {
                 <>
                   <ActionButton
                     action={{ type: "goOnDate", personId: person.id }}
-                    disabled={player.cash < person.datePrice}
+                    disabled={player.cash < price(person.datePrice)}
                   >
-                    Date (${person.datePrice})
+                    Date (<Price base={person.datePrice} />)
                   </ActionButton>
                   <ActionButton
                     action={{ type: "breakUp" }}

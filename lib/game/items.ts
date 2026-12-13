@@ -119,6 +119,16 @@ export const shopItems: readonly ShopItem[] = [
   },
 ];
 
+/**
+ * What the pawn shop pays for an item: three quarters of what you PAID for it.
+ * Prices float with the economy, so pass the price recorded at purchase
+ * (`player.paid[item.name]`); without it (older saves) the list price is used.
+ */
+export const PAWN_RATE = 0.75;
+export function pawnValue(item: ShopItem, paid?: number): number {
+  return Math.round((paid ?? item.price) * PAWN_RATE * 100) / 100;
+}
+
 export function findItem(name: string): ShopItem | undefined {
   return shopItems.find((i) => i.name === name);
 }

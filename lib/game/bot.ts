@@ -16,7 +16,8 @@
  *            job, upgrades quickly, banks his spare cash once the luxury flat
  *            is paid for and dates to keep happiness (and health) up
  */
-import { jobIsAvailable } from "./engine";
+import { currentRent, jobIsAvailable } from "./engine";
+import { getEconomy, scalePrice } from "./data/economy";
 import { findJob, jobs } from "./data/jobs";
 import { datingOptions } from "./data/dating";
 import type { Job } from "./data/jobs";
@@ -34,6 +35,7 @@ import {
   type CoreSubjectId,
 } from "./data/services";
 import type {
+  Economy,
   GameAction,
   LocationId,
   PlayerState,
@@ -157,10 +159,12 @@ function studyTarget(
   p: PlayerState,
   T: Tuning,
   rng: () => number,
+  eco: Economy,
 ): SubjectId | null {
   const open = SUBJECT_IDS.filter(
     (s) =>
-      p.subjects[s] < 100 && (isEnrolled(p, s) || p.cash >= subjectTuition(s)),
+      p.subjects[s] < 100 &&
+      (isEnrolled(p, s) || p.cash >= scalePrice(subjectTuition(s), eco)),
   );
   if (open.length === 0) return null;
 
@@ -224,6 +228,9 @@ export function chooseBotPlan(
 ): BotPlan | null {
   const p = core.players[seat];
   if (!p || p.timeLeft <= 0) return null;
+  // Everything costs what it costs *today*: prices float with the economy.
+  const eco = getEconomy(core);
+  const $ = (base: number): number => scalePrice(base, eco);
   const T = TUNING[level];
   const g = p.goals;
   const t = p.timeLeft;
@@ -233,7 +240,7 @@ export function chooseBotPlan(
   if (
     rent.hasApartment &&
     rent.rentDue &&
-    p.cash >= rent.rentAmount &&
+    p.cash >= currentRent(rent.rentAmount, eco) &&
     weekRoll(p.week, seat, 1) >= T.skipRentPct
   ) {
     return { action: { type: "payRent" }, at: "rentoffice" };
@@ -256,10 +263,10 @@ export function chooseBotPlan(
   // 3. Eat at least once a week (or the doctor sends a bill)
   if (p.ateThisWeek === false && weekRoll(p.week, seat, 2) >= T.forgetEatPct) {
     const eatNow = level === "hard" || t <= 60;
-    const affordable = meals.filter((m) => m.price <= p.cash);
+    const affordable = meals.filter((m) => $(m.price) <= p.cash);
     if (eatNow && affordable.length > 0) {
-      const budget = Math.max(6, p.cash * 0.03);
-      const pool = affordable.filter((m) => m.price <= budget);
+      const budget = Math.max($(6), p.cash * 0.03);
+      const pool = affordable.filter((m) => $(m.price) <= budget);
       // Best all-round meal (energy + happiness + health) he can comfortably pay.
       const meal =
         pool.length > 0
@@ -270,7 +277,7 @@ export function chooseBotPlan(
   }
 
   // 4. A roof over his head
-  if (!rent.hasApartment && p.cash >= apartmentTiers.basic.deposit + 40) {
+  if (!rent.hasApartment && p.cash >= $(apartmentTiers.basic.deposit) + 40) {
     return {
       action: { type: "rentApartment", tier: "basic" },
       at: "rentoffice",
@@ -307,7 +314,7 @@ export function chooseBotPlan(
   if (rent.hasApartment && T.upgradeBuffer !== null) {
     const tier = tierFromRent(rent.rentAmount);
     if (tier !== "luxury") {
-      const fee = upgradeFee(tier, "luxury");
+      const fee = $(upgradeFee(tier, "luxury"));
       if (p.cash >= fee + T.upgradeBuffer) {
         return {
           action: { type: "upgradeApartment", tier: "luxury" },
@@ -326,7 +333,7 @@ export function chooseBotPlan(
 
   // 8. Study early in the week
   if (t > T.studyUntil) {
-    const subject = studyTarget(p, T, rng);
+    const subject = studyTarget(p, T, rng, eco);
     if (subject && !isEnrolled(p, subject)) {
       // Tuition first: register and pay before the first lesson.
       return {
@@ -377,7 +384,7 @@ export function chooseBotPlan(
     p.relationship.health < T.healBelow &&
     t > HEALING_TIME
   ) {
-    const affordable = healingServices.filter((s) => s.price <= p.cash);
+    const affordable = healingServices.filter((s) => $(s.price) <= p.cash);
     if (affordable.length > 0) {
       // Biggest health gain per dollar, but only what he can comfortably pay.
       const best = [...affordable].sort(
@@ -408,7 +415,7 @@ export function chooseBotPlan(
           const mine = datingOptions.find(
             (d) => d.id === p.relationship.partnerId,
           );
-          if (mine && t >= 20 && p.cash >= mine.datePrice + T.dateBuffer) {
+          if (mine && t >= 20 && p.cash >= $(mine.datePrice) + T.dateBuffer) {
             return {
               action: { type: "goOnDate", personId: mine.id },
               at: "apartment",
@@ -417,7 +424,7 @@ export function chooseBotPlan(
         } else if (
           partner &&
           t > 15 &&
-          p.cash >= partner.datePrice * 3 + T.dateBuffer
+          p.cash >= $(partner.datePrice) * 3 + T.dateBuffer
         ) {
           // First meeting happens at the Dating Office.
           return {

@@ -32,6 +32,12 @@ import {
 } from "@/lib/game/engine";
 import { findJob, jobs, type Job } from "@/lib/game/data/jobs";
 import {
+  ECONOMY_PHASES,
+  OPENING_CALM_ROUNDS,
+  SHOCK_CHANCE,
+} from "@/lib/game/data/economy";
+import type { EconomyPhase } from "@/lib/game/validators";
+import {
   apartmentTiers,
   SUBJECTS,
   subjectName,
@@ -73,6 +79,21 @@ function isSpecialistJob(job: Job): boolean {
   return ids.length > 0 && ids.every((id) => SPECIALIST_IDS.has(id));
 }
 
+const PHASE_ORDER: readonly EconomyPhase[] = [
+  "stable",
+  "recession",
+  "recovery",
+  "boom",
+  "inflation",
+  "correction",
+];
+
+/** "-6% to -2%" style range for the economy table. */
+const pctRange = ([lo, hi]: readonly [number, number]): string => {
+  const f = (n: number): string => `${n > 0 ? "+" : ""}${n}%`;
+  return `${f(lo)} to ${f(hi)}`;
+};
+
 const JOB_COLUMNS: Col[] = [
   { label: "Job", width: "34%" },
   { label: "Pay / shift", align: "right", width: "17%" },
@@ -88,6 +109,7 @@ const SECTIONS = [
   { id: "work", label: "Work" },
   { id: "money", label: "Money" },
   { id: "home", label: "Home" },
+  { id: "economy", label: "Economy" },
 ] as const;
 
 export default function RulesPage() {
@@ -397,8 +419,16 @@ export default function RulesPage() {
           </Bullet>
           <Bullet>
             Savings pay <strong>{Math.round(INTEREST_RATE * 100)}%</strong>{" "}
-            interest, collectable once per week and capped at{" "}
-            <strong>{money(MAX_WEEKLY_INTEREST)}</strong> per collection.
+            interest at normal times, collectable once per week and capped at{" "}
+            <strong>{money(MAX_WEEKLY_INTEREST)}</strong> per collection. The
+            bank cuts the rate in a recession and raises it when prices run hot,
+            and the cap moves with the cost of living (see <em>The economy</em>{" "}
+            below).
+          </Bullet>
+          <Bullet>
+            <strong>Every price in this rulebook is the normal price.</strong>{" "}
+            In play, prices and wages float with the economy, so what you
+            actually pay and earn can be well above or below these numbers.
           </Bullet>
           <Bullet>
             Stock prices move once every full round of turns. Each stock has its
@@ -476,6 +506,88 @@ export default function RulesPage() {
             never stops you from working.
           </Bullet>
         </Bullets>
+      </Section>
+
+      {/* ── 08 The economy ───────────────────────────────────────────── */}
+      <Section id="economy" index={8} title="The economy">
+        <Body>
+          <p>
+            The whole city shares one economy, and it never sits still. Two
+            numbers move once per <strong>round</strong> (after every player has
+            had their week): the <strong>cost of living</strong>, which scales
+            the price of <em>everything</em> (shops, meals, rent, tuition,
+            dates, the doctor), and the <strong>wage level</strong>, which
+            scales every salary. The panel on the left of the board shows both,
+            with a chart of the last few rounds.
+          </p>
+        </Body>
+        <DataTable
+          caption="Economic phases"
+          minWidth="34rem"
+          columns={[
+            { label: "Phase", width: "22%" },
+            { label: "Prices / round", align: "right", width: "20%" },
+            { label: "Wages / round", align: "right", width: "20%" },
+            { label: "What it means", width: "38%" },
+          ]}
+          rows={PHASE_ORDER.map((id) => {
+            const ph = ECONOMY_PHASES[id];
+            return {
+              key: id,
+              highlight: id === "inflation",
+              cells: [
+                <span key="p" className="font-medium text-white">
+                  {ph.emoji} {ph.label}
+                </span>,
+                <Num key="pr">{pctRange(ph.priceDrift)}</Num>,
+                <Num key="w">{pctRange(ph.wageDrift)}</Num>,
+                <span key="s" className="text-xs text-slate-300">
+                  {ph.summary}
+                </span>,
+              ],
+            };
+          })}
+        />
+        <Bullets>
+          <Bullet>
+            Phases begin <strong>suddenly</strong>, with an extra jolt on the
+            first round (a recession knocks wages and prices down at once, an
+            inflation surge can push prices up 12–25% overnight), and nobody
+            knows how long they will last. The first{" "}
+            <strong>{OPENING_CALM_ROUNDS} rounds</strong> are calm.
+          </Bullet>
+          <Bullet>
+            On top of the phases, a random <strong>shock</strong> (supply
+            crunch, price war, hiring freeze, pay-rise wave) can strike in any
+            round, about a <strong>{Math.round(SHOCK_CHANCE * 100)}%</strong>{" "}
+            chance each time.
+          </Bullet>
+          <Bullet>
+            Big swings are pulled gently back toward normal over time, so the
+            economy keeps cycling instead of running away for good.
+          </Bullet>
+          <Bullet>
+            <strong>Rent follows prices</strong>: you always pay today&apos;s
+            rate for your apartment tier. Deposits, upgrade fees and tuition
+            float too. Tuition is paid once, so register for subjects in a
+            recession.
+          </Bullet>
+          <Bullet>
+            The pawn broker pays <strong>75% of what you paid</strong>, so
+            buying cheap in a recession does not become a money machine.
+          </Bullet>
+          <Bullet>
+            Stocks tend to sag in a recession and rally in a boom. Your cash
+            goal stays the same in dollars, so a strong run of wages helps and a
+            deep recession hurts.
+          </Bullet>
+        </Bullets>
+        <Note>
+          <strong>Tip:</strong> during a recession wages fall faster than
+          prices, but shopping, studying and moving flats are cheap. When
+          inflation surges, prices leap and pay lags, so stock up on what you
+          need <em>before</em> the next round ends and keep an eye on the panel.
+        </Note>
       </Section>
     </RulesShell>
   );
